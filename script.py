@@ -231,9 +231,20 @@ def select_chats(chats, session):
     @bindings.add("pagedown")
     def scroll(event):
         amount = max(1, (preview.window.render_info.window_height if preview.window.render_info else 10) - 1)
+        document = preview.buffer.document
         if event.key_sequence[0].key == "pageup":
-            amount = -amount
-        preview.window.vertical_scroll = max(0, preview.window.vertical_scroll + amount)
+            offset = document.get_cursor_up_position(count=amount)
+            if not offset:
+                width = preview.window.render_info.window_width if preview.window.render_info else 40
+                offset = -min(document.cursor_position_col, amount * max(1, width - 1))
+        else:
+            offset = document.get_cursor_down_position(count=amount)
+            if not offset:
+                width = preview.window.render_info.window_width if preview.window.render_info else 40
+                offset = min(len(document.current_line_after_cursor), amount * max(1, width - 1))
+        preview.buffer.cursor_position += offset
+        preview.window.vertical_scroll = preview.buffer.document.cursor_position_row
+
 
     root = HSplit([search, VSplit([listing, Window(width=1, char="│"), preview]),
                    Window(FormattedTextControl("↑/↓ navigate  Ctrl+Space select  PgUp/PgDn scroll  Ctrl+D/Enter review deletion  Esc cancel"), height=1)])
