@@ -1,3 +1,4 @@
 chatgpt_browser_profile/
 __pycache__/
 .venv
+chatgpt_chromium_profile/
