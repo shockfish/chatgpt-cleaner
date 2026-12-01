@@ -198,7 +198,7 @@ def select_chats(chats, session):
         return lines or [("", "  No matches")]
 
     listing = Window(FormattedTextControl(list_text, focusable=False),
-                     width=lambda: max(1, (get_app().output.get_size().columns - 1) // 3),
+                     width=lambda: max(1, (get_app().output.get_size().columns - 1) // 2),
                      wrap_lines=False, always_hide_cursor=True)
     @bindings.add("up")
     @bindings.add("down")
