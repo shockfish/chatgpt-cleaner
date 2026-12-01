@@ -1,3 +1,4 @@
+import argparse
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,35 +16,36 @@ from prompt_toolkit.widgets import TextArea
 
 BASE_URL = "https://chatgpt.com"
 PAGE_SIZE = 100
-CDP_URL = "http://localhost:9222"
+DEFAULT_PORT = 9222
 
 
-def find_chatgpt_tab():
+def find_chatgpt_tab(cdp_url):
     try:
-        with urlopen(f"{CDP_URL}/json/list", timeout=5) as response:
+        with urlopen(f"{cdp_url}/json/list", timeout=5) as response:
             tabs = json.load(response)
     except (OSError, URLError, ValueError) as error:
         raise RuntimeError(
-            f"Could not connect to Vivaldi at {CDP_URL}. "
-            "Make sure the browser was started with --remote-debugging-port=9222."
+            f"Could not connect to the browser at {cdp_url}. "
+            f"Make sure the browser was started with --remote-debugging-port={urlparse(cdp_url).port}."
         ) from error
     return any(tab.get("type") == "page" and urlparse(tab.get("url", "")).hostname == "chatgpt.com"
                for tab in tabs)
 
 
 class BrowserSession:
-    def __init__(self):
+    def __init__(self, cdp_url):
+        self.cdp_url = cdp_url
         self.executor = ThreadPoolExecutor(max_workers=1)
 
     def start(self):
         self.playwright = sync_playwright().start()
         try:
             try:
-                self.browser = self.playwright.chromium.connect_over_cdp(CDP_URL, timeout=10000)
+                self.browser = self.playwright.chromium.connect_over_cdp(self.cdp_url, timeout=10000)
             except PlaywrightError as error:
                 raise RuntimeError(
-                    f"Could not connect to Vivaldi at {CDP_URL}. "
-                    "Make sure the browser was started with --remote-debugging-port=9222."
+                    f"Could not connect to the browser at {self.cdp_url}. "
+                    f"Make sure the browser was started with --remote-debugging-port={urlparse(self.cdp_url).port}."
                 ) from error
             if not self.browser.contexts:
                 raise RuntimeError("No profile was found in the connected browser.")
@@ -256,14 +258,15 @@ def select_chats(chats, session):
     return app.run()
 
 
-def main():
-    if not find_chatgpt_tab():
+def main(port=DEFAULT_PORT):
+    cdp_url = f"http://localhost:{port}"
+    if not find_chatgpt_tab(cdp_url):
         print("Open https://chatgpt.com in Vivaldi and sign in before continuing.")
         input("Press Enter when the ChatGPT tab is open... ")
-        if not find_chatgpt_tab():
+        if not find_chatgpt_tab(cdp_url):
             print("ChatGPT tab not found. Open it in the Vivaldi profile with remote debugging enabled.")
             return
-    session = BrowserSession()
+    session = BrowserSession(cdp_url)
     started = False
     try:
         session.executor.submit(session.start).result()
@@ -308,9 +311,23 @@ def main():
         session.executor.shutdown(wait=True)
 
 
-if __name__ == "__main__":
+def port_number(value):
     try:
-        main()
+        port = int(value)
+        if 1 <= port <= 65535:
+            return port
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("port must be an integer between 1 and 65535")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Browse and delete ChatGPT conversations.")
+    parser.add_argument("--port", type=port_number, default=DEFAULT_PORT,
+                        help="browser remote debugging port (default: %(default)s)")
+    args = parser.parse_args()
+    try:
+        main(args.port)
     except KeyboardInterrupt:
         print("\nOperation interrupted.")
     except (RuntimeError, OSError, PlaywrightError) as error:
