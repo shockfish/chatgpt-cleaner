@@ -7,7 +7,7 @@ pip install -r requirements.txt
 python script.py
 ```
 
-Start Vivaldi with `--remote-debugging-port=9222` and sign in to ChatGPT in that browser. The program connects to `http://localhost:9222` through Playwright, using the existing browser profile. If no ChatGPT tab is open, it opens one and prompts you to sign in. The browser and its tabs remain open after the program exits.
+Start Vivaldi with `--remote-debugging-port=9222` and sign in to ChatGPT in that browser. The program connects to `http://localhost:9222` through Playwright, using the existing browser profile. Keep a ChatGPT tab open in that profile before starting the program. If none is found, the program asks you to open one and sign in before continuing. The browser and its tabs remain open after the program exits.
 
 The debugging port provides access to the browser and its session. Do not expose it to other devices or untrusted applications.
 

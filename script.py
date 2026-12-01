@@ -1,7 +1,10 @@
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from urllib.error import URLError
 from urllib.parse import urlparse
+from urllib.request import urlopen
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from prompt_toolkit.application import Application
@@ -13,6 +16,19 @@ from prompt_toolkit.widgets import TextArea
 BASE_URL = "https://chatgpt.com"
 PAGE_SIZE = 100
 CDP_URL = "http://localhost:9222"
+
+
+def find_chatgpt_tab():
+    try:
+        with urlopen(f"{CDP_URL}/json/list", timeout=5) as response:
+            tabs = json.load(response)
+    except (OSError, URLError, ValueError) as error:
+        raise RuntimeError(
+            f"Could not connect to Vivaldi at {CDP_URL}. "
+            "Make sure the browser was started with --remote-debugging-port=9222."
+        ) from error
+    return any(tab.get("type") == "page" and urlparse(tab.get("url", "")).hostname == "chatgpt.com"
+               for tab in tabs)
 
 
 class BrowserSession:
@@ -35,8 +51,7 @@ class BrowserSession:
             self.page = next((page for page in context.pages
                               if urlparse(page.url).hostname == "chatgpt.com"), None)
             if self.page is None:
-                self.page = context.new_page()
-                self.page.goto(BASE_URL, wait_until="domcontentloaded")
+                raise RuntimeError("The ChatGPT tab is no longer available. Open it in Vivaldi and try again.")
         except BaseException:
             self.playwright.stop()
             raise
@@ -229,6 +244,12 @@ def select_chats(chats, session):
 
 
 def main():
+    if not find_chatgpt_tab():
+        print("Open https://chatgpt.com in Vivaldi and sign in before continuing.")
+        input("Press Enter when the ChatGPT tab is open... ")
+        if not find_chatgpt_tab():
+            print("ChatGPT tab not found. Open it in the Vivaldi profile with remote debugging enabled.")
+            return
     session = BrowserSession()
     started = False
     try:
