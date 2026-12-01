@@ -11,6 +11,14 @@ Start Vivaldi with `--remote-debugging-port=9222` and sign in to ChatGPT in that
 
 The debugging port provides access to the browser and its session. Do not expose it to other devices or untrusted applications.
 
-The chat list appears on the left and a preview of the selected chat's active branch appears on the right. Type to search, use the arrow keys to navigate, and press Ctrl+Space to select chats. Use Page Up/Page Down to scroll the preview, Ctrl+D or Enter to review the selected chats for deletion, and Esc to cancel. Confirm deletion with `y`; pressing Enter or giving any other answer cancels it. Ctrl+D works in terminal applications on macOS, Windows, and Linux.
+The chat list appears on the left and a preview of the selected chat's active branch appears on the right. Type to search the chat list.
+
+## Keyboard shortcuts
+
+- **Up / Down:** Navigate the chat list.
+- **Ctrl+Space:** Select or deselect a chat.
+- **Page Up / Page Down:** Scroll the preview. On Mac keyboards, use **Fn+Up / Fn+Down**; your terminal and tmux must pass these keys through.
+- **Ctrl+D / Enter:** Review selected chats for deletion. Confirm with `y`; pressing Enter or giving any other answer cancels deletion.
+- **Esc / Ctrl+C:** Cancel and exit.
 
 An interactive terminal and access to ChatGPT's internal API are required. The API format and authentication requirements may change, and the service may reject requests.
