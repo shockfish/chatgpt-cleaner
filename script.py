@@ -1,16 +1,8 @@
-import json
-import os
-import shutil
-import socket
-import subprocess
 import time
-from pathlib import Path
-from urllib.request import urlopen
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from threading import Lock
 
-import websocket
+from playwright.sync_api import sync_playwright
 from prompt_toolkit.application import Application
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import HSplit, VSplit, Layout, Window
@@ -21,95 +13,52 @@ BASE_URL = "https://chatgpt.com"
 PAGE_SIZE = 100
 
 
-def find_chromium():
-    configured = os.environ.get("CHROMIUM_PATH")
-    if configured:
-        return configured
-    for candidate in ("chromium", "chromium-browser", "/Applications/Chromium.app/Contents/MacOS/Chromium"):
-        path = shutil.which(candidate)
-        if path:
-            return path
-    raise RuntimeError("Chromium не найден. Установите Chromium или укажите путь к нему в CHROMIUM_PATH.")
+class BrowserSession:
+    def __init__(self):
+        self.executor = ThreadPoolExecutor(max_workers=1)
 
-
-class ChromiumSession:
-    def __enter__(self):
-        profile = Path(__file__).resolve().parent / "chatgpt_chromium_profile"
-        profile.mkdir(exist_ok=True)
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        self.process = subprocess.Popen([
-            find_chromium(), f"--user-data-dir={profile}",
-            f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1",
-            "--no-first-run", "--no-default-browser-check", BASE_URL,
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.ws = None
-        self.lock = Lock()
-        self.next_id = 0
+    def start(self):
+        self.playwright = sync_playwright().start()
         try:
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                if self.process.poll() is not None:
-                    raise RuntimeError("Chromium завершился при запуске. Проверьте, не открыт ли уже профиль программы.")
-                try:
-                    with urlopen(f"http://127.0.0.1:{port}/json", timeout=1) as response:
-                        tabs = json.load(response)
-                    tab = next((tab for tab in tabs if tab.get("type") == "page" and tab.get("url", "").startswith(BASE_URL)), None)
-                    if tab:
-                        self.ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=30, suppress_origin=True)
-                        return self
-                except (OSError, ValueError):
-                    pass
-                time.sleep(0.2)
-            raise RuntimeError("Не удалось подключиться к Chromium.")
+            self.browser = self.playwright.chromium.launch_persistent_context("./chatgpt_browser_profile", headless=False)
+            self.page = self.browser.pages[0] if self.browser.pages else self.browser.new_page()
+            self.page.goto(BASE_URL, wait_until="domcontentloaded")
         except BaseException:
-            self.__exit__(None, None, None)
+            if hasattr(self, "browser"):
+                self.browser.close()
+            self.playwright.stop()
             raise
 
-    def __exit__(self, *_):
-        if self.ws:
-            self.ws.close()
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-
-    def evaluate(self, expression):
-        with self.lock:
-            self.next_id += 1
-            request_id = self.next_id
-            self.ws.send(json.dumps({"id": request_id, "method": "Runtime.evaluate", "params": {
-                "expression": expression, "awaitPromise": True, "returnByValue": True}}))
-            while True:
-                response = json.loads(self.ws.recv())
-                if response.get("id") == request_id:
-                    break
-            if "error" in response or "exceptionDetails" in response.get("result", {}):
-                raise RuntimeError("Ошибка выполнения запроса в браузере: " + str(response.get("error") or response["result"]["exceptionDetails"].get("text")))
-            return response["result"]["result"].get("value")
+    def close(self):
+        try:
+            self.browser.close()
+        finally:
+            self.playwright.stop()
 
     def token(self):
-        return self.evaluate("fetch('/api/auth/session', {credentials: 'include'}).then(r => r.json()).then(data => data.accessToken || null)")
+        return self.page.evaluate("""async () => {
+            const response = await fetch('/api/auth/session');
+            const data = await response.json();
+            return data.accessToken || null;
+        }""")
+
+    def request(self, path, method="GET", body=None):
+        result = self.page.evaluate("""async ({path, method, body}) => {
+            const auth = await fetch('/api/auth/session', {credentials: 'include'}).then(r => r.json());
+            if (!auth.accessToken) return {error: 'Сессия истекла, войдите снова в браузере.'};
+            const response = await fetch(path, {method, credentials: 'include',
+                headers: {'Authorization': `Bearer ${auth.accessToken}`, 'Content-Type': 'application/json'},
+                body: body == null ? undefined : JSON.stringify(body)});
+            if (!response.ok) return {error: `HTTP ${response.status}`};
+            return {data: await response.json()};
+        }""", {"path": path, "method": method, "body": body})
+        if result.get("error"):
+            raise RuntimeError(result["error"])
+        return result["data"]
 
 
 def api(session, path, method="GET", body=None):
-    arguments = json.dumps({"path": path, "method": method, "body": body})
-    result = session.evaluate("""(async ({path, method, body}) => {
-        const auth = await fetch('/api/auth/session', {credentials: 'include'}).then(r => r.json());
-        if (!auth.accessToken) return {error: 'Сессия истекла, войдите снова в браузере.'};
-        const response = await fetch(path, {method, credentials: 'include',
-            headers: {'Authorization': `Bearer ${auth.accessToken}`, 'Content-Type': 'application/json'},
-            body: body == null ? undefined : JSON.stringify(body)});
-        if (!response.ok) return {error: `HTTP ${response.status}`};
-        return {data: await response.json()};
-    })(ARGS)""".replace("ARGS", arguments))
-    if result.get("error"):
-        raise RuntimeError(result["error"])
-    return result["data"]
+    return session.executor.submit(session.request, path, method, body).result()
 
 
 def get_chats(session):
@@ -171,8 +120,6 @@ def format_preview(data):
 def select_chats(chats, session):
     selected, cache = set(), {}
     state = {"index": 0, "visible": chats, "requested": None}
-    lock = Lock()
-    executor = ThreadPoolExecutor(max_workers=1)
     search = TextArea(height=1, prompt="Поиск: ", multiline=False)
     preview = TextArea(text="", read_only=True, scrollbar=True, wrap_lines=True)
     bindings = KeyBindings()
@@ -180,6 +127,7 @@ def select_chats(chats, session):
     def load_preview():
         visible = state["visible"]
         if not visible:
+            state["requested"] = None
             preview.text = "Чаты не найдены."
             return
         chat = visible[state["index"]]
@@ -189,21 +137,23 @@ def select_chats(chats, session):
             preview.text = cache[chat_id]
             return
         preview.text = "Загрузка предпросмотра..."
-        def fetch():
-            try:
-                result = format_preview(api(session, f"/backend-api/conversation/{chat_id}"))
-            except Exception as error:
-                result = f"Не удалось загрузить предпросмотр: {error}"
-            with lock:
-                cache[chat_id] = result
-            if state["requested"] == chat_id:
-                app.loop.call_soon_threadsafe(show_preview, chat_id)
-        executor.submit(fetch)
+        future = session.executor.submit(session.request, f"/backend-api/conversation/{chat_id}")
 
-    def show_preview(chat_id):
-        if state["requested"] == chat_id:
-            preview.text = cache[chat_id]
-            app.invalidate()
+        def complete(result):
+            try:
+                text = format_preview(result.result())
+            except Exception as error:
+                text = f"Не удалось загрузить предпросмотр: {error}"
+            def show():
+                cache[chat_id] = text
+                if state["requested"] == chat_id:
+                    preview.text = text
+                    app.invalidate()
+            try:
+                app.loop.call_soon_threadsafe(show)
+            except RuntimeError:
+                pass
+        future.add_done_callback(complete)
 
     def filter_chats(_):
         query = search.text.casefold().split()
@@ -264,19 +214,21 @@ def select_chats(chats, session):
     app = Application(layout=Layout(root, focused_element=search), key_bindings=bindings, full_screen=True)
     # The event loop is available only after the application starts.
     app.pre_run_callables.append(load_preview)
-    try:
-        return app.run()
-    finally:
-        executor.shutdown(wait=True, cancel_futures=True)
+    return app.run()
 
 
 def main():
-    with ChromiumSession() as session:
-        print("Войдите в ChatGPT в открывшемся Chromium.")
-        input("После входа нажмите Enter... ")
-        if not session.token():
-            print("Не удалось получить сессию. Убедитесь, что вход завершён, и повторите запуск.")
-            return
+    session = BrowserSession()
+    started = False
+    try:
+        session.executor.submit(session.start).result()
+        started = True
+        if not session.executor.submit(session.token).result():
+            print("Войдите в ChatGPT в открывшемся браузере.")
+            input("После авторизации нажмите Enter... ")
+            if not session.executor.submit(session.token).result():
+                print("Не удалось авторизоваться.")
+                return
         print("Загружаю список чатов...")
         chats = get_chats(session)
         if not chats:
@@ -305,11 +257,16 @@ def main():
             time.sleep(0.5)
         print(f"\nУдалено: {deleted}\nОшибок: {failed}")
 
+    finally:
+        if started:
+            session.executor.submit(session.close).result()
+        session.executor.shutdown(wait=True)
+
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
         print("\nОперация прервана.")
-    except (RuntimeError, OSError, websocket.WebSocketException) as error:
+    except (RuntimeError, OSError) as error:
         print(f"Ошибка: {error}")
