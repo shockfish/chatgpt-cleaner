@@ -1,5 +1,7 @@
 # ChatGPT History Cleaner
 
+A simple CLI tool for browsing and searching your ChatGPT history with fzf-like navigation, previewing conversations, and deleting multiple chats at once.
+
 ## Installation and usage
 
 ```bash
