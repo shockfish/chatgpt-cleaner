@@ -9,6 +9,12 @@ pip install -r requirements.txt
 python script.py
 ```
 
+To override the default debugging port, `9222`, use `--port <value>`, where `<value>` matches the browser’s `--remote-debugging-port` value:
+
+```
+python script.py --port 9333
+```
+
 Start Vivaldi with `--remote-debugging-port=9222` and sign in to ChatGPT in that browser. The program connects to `http://localhost:9222` through Playwright, using the existing browser profile. Keep a ChatGPT tab open in that profile before starting the program. If none is found, the program asks you to open one and sign in before continuing. The browser and its tabs remain open after the program exits.
 
 The debugging port provides access to the browser and its session. Do not expose it to other devices or untrusted applications.
