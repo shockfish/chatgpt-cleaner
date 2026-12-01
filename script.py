@@ -1,8 +1,9 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from urllib.parse import urlparse
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from prompt_toolkit.application import Application
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import HSplit, VSplit, Layout, Window
@@ -11,6 +12,7 @@ from prompt_toolkit.widgets import TextArea
 
 BASE_URL = "https://chatgpt.com"
 PAGE_SIZE = 100
+CDP_URL = "http://localhost:9222"
 
 
 class BrowserSession:
@@ -20,20 +22,28 @@ class BrowserSession:
     def start(self):
         self.playwright = sync_playwright().start()
         try:
-            self.browser = self.playwright.chromium.launch_persistent_context("./chatgpt_browser_profile", headless=False)
-            self.page = self.browser.pages[0] if self.browser.pages else self.browser.new_page()
-            self.page.goto(BASE_URL, wait_until="domcontentloaded")
+            try:
+                self.browser = self.playwright.chromium.connect_over_cdp(CDP_URL, timeout=10000)
+            except PlaywrightError as error:
+                raise RuntimeError(
+                    f"Could not connect to Vivaldi at {CDP_URL}. "
+                    "Make sure the browser was started with --remote-debugging-port=9222."
+                ) from error
+            if not self.browser.contexts:
+                raise RuntimeError("No profile was found in the connected browser.")
+            context = self.browser.contexts[0]
+            self.page = next((page for page in context.pages
+                              if urlparse(page.url).hostname == "chatgpt.com"), None)
+            if self.page is None:
+                self.page = context.new_page()
+                self.page.goto(BASE_URL, wait_until="domcontentloaded")
         except BaseException:
-            if hasattr(self, "browser"):
-                self.browser.close()
             self.playwright.stop()
             raise
 
     def close(self):
-        try:
-            self.browser.close()
-        finally:
-            self.playwright.stop()
+        # Disconnect Playwright without closing the user's browser or tabs.
+        self.playwright.stop()
 
     def token(self):
         return self.page.evaluate("""async () => {
@@ -45,7 +55,7 @@ class BrowserSession:
     def request(self, path, method="GET", body=None):
         result = self.page.evaluate("""async ({path, method, body}) => {
             const auth = await fetch('/api/auth/session', {credentials: 'include'}).then(r => r.json());
-            if (!auth.accessToken) return {error: 'Сессия истекла, войдите снова в браузере.'};
+            if (!auth.accessToken) return {error: 'Session expired; please sign in again in the browser.'};
             const response = await fetch(path, {method, credentials: 'include',
                 headers: {'Authorization': `Bearer ${auth.accessToken}`, 'Content-Type': 'application/json'},
                 body: body == null ? undefined : JSON.stringify(body)});
@@ -75,7 +85,7 @@ def get_chats(session):
             for chat in items:
                 chats[chat["id"]] = chat
             offset += len(items)
-            print(f"\rЗагружено чатов: {len(chats)}", end="", flush=True)
+            print(f"\rChats loaded: {len(chats)}", end="", flush=True)
             if data.get("total") is not None and offset >= data["total"]:
                 break
             time.sleep(0.3)
@@ -84,12 +94,12 @@ def get_chats(session):
 
 
 def chat_label(chat):
-    title = " ".join((chat.get("title") or "Без названия").split())
+    title = " ".join((chat.get("title") or "Untitled").split())
     try:
         date = datetime.fromisoformat((chat.get("update_time") or "").replace("Z", "+00:00")).strftime("%Y-%m-%d")
     except ValueError:
         date = "----------"
-    return f"{date} | {'[Архив] ' if chat.get('is_archived') else ''}{title}"
+    return f"{date} | {'[Archived] ' if chat.get('is_archived') else ''}{title}"
 
 
 def format_preview(data):
@@ -113,14 +123,14 @@ def format_preview(data):
         parts = content.get("parts") or []
         text = "\n".join(part for part in parts if isinstance(part, str)).strip()
         if text:
-            messages.append(f"{'Вы' if role == 'user' else 'ChatGPT'}:\n{text}")
-    return "\n\n".join(messages) or "В этом чате нет текстовых сообщений для предпросмотра."
+            messages.append(f"{'You' if role == 'user' else 'ChatGPT'}:\n{text}")
+    return "\n\n".join(messages) or "This chat has no text messages to preview."
 
 
 def select_chats(chats, session):
     selected, cache = set(), {}
     state = {"index": 0, "visible": chats, "requested": None}
-    search = TextArea(height=1, prompt="Поиск: ", multiline=False)
+    search = TextArea(height=1, prompt="Search: ", multiline=False)
     preview = TextArea(text="", read_only=True, scrollbar=True, wrap_lines=True)
     bindings = KeyBindings()
 
@@ -128,7 +138,7 @@ def select_chats(chats, session):
         visible = state["visible"]
         if not visible:
             state["requested"] = None
-            preview.text = "Чаты не найдены."
+            preview.text = "No chats found."
             return
         chat = visible[state["index"]]
         chat_id = chat["id"]
@@ -136,14 +146,14 @@ def select_chats(chats, session):
         if chat_id in cache:
             preview.text = cache[chat_id]
             return
-        preview.text = "Загрузка предпросмотра..."
+        preview.text = "Loading preview..."
         future = session.executor.submit(session.request, f"/backend-api/conversation/{chat_id}")
 
         def complete(result):
             try:
                 text = format_preview(result.result())
             except Exception as error:
-                text = f"Не удалось загрузить предпросмотр: {error}"
+                text = f"Could not load preview: {error}"
             def show():
                 cache[chat_id] = text
                 if state["requested"] == chat_id:
@@ -170,7 +180,7 @@ def select_chats(chats, session):
             style = "reverse" if index == state["index"] else ""
             lines.append((style, f" {marker} {chat_label(chat)} "))
             lines.append(("", "\n"))
-        return lines or [("", "  Нет совпадений")]
+        return lines or [("", "  No matches")]
 
     listing = Window(FormattedTextControl(list_text, focusable=False), wrap_lines=False, always_hide_cursor=True)
     @bindings.add("up")
@@ -210,7 +220,7 @@ def select_chats(chats, session):
         preview.window.vertical_scroll = max(0, preview.window.vertical_scroll + amount)
 
     root = HSplit([search, VSplit([listing, Window(width=1, char="│"), preview]),
-                   Window(FormattedTextControl("↑/↓ выбор  Ctrl+Space отметить  PgUp/PgDn просмотр  Enter продолжить  Esc отмена"), height=1)])
+                   Window(FormattedTextControl("↑/↓ navigate  Ctrl+Space select  PgUp/PgDn scroll preview  Enter continue  Esc cancel"), height=1)])
     app = Application(layout=Layout(root, focused_element=search), key_bindings=bindings, full_screen=True)
     # The event loop is available only after the application starts.
     app.pre_run_callables.append(load_preview)
@@ -224,26 +234,26 @@ def main():
         session.executor.submit(session.start).result()
         started = True
         if not session.executor.submit(session.token).result():
-            print("Войдите в ChatGPT в открывшемся браузере.")
-            input("После авторизации нажмите Enter... ")
+            print("Sign in to ChatGPT in the Vivaldi tab.")
+            input("Press Enter after signing in... ")
             if not session.executor.submit(session.token).result():
-                print("Не удалось авторизоваться.")
+                print("Could not sign in.")
                 return
-        print("Загружаю список чатов...")
+        print("Loading chats...")
         chats = get_chats(session)
         if not chats:
-            print("Чаты не найдены.")
+            print("No chats found.")
             return
         selected = select_chats(chats, session)
         if not selected:
-            print("Ничего не выбрано.")
+            print("No chats selected.")
             return
         chat_map = {chat["id"]: chat for chat in chats}
-        print(f"\nВыбрано чатов: {len(selected)}\n")
+        print(f"\nChats selected: {len(selected)}\n")
         for chat_id in selected:
             print(f"  - {chat_label(chat_map[chat_id])}")
-        if input("Удалить выбранные чаты? Введите DELETE для подтверждения: ").strip() != "DELETE":
-            print("Удаление отменено.")
+        if input("Delete the selected chats? Type DELETE to confirm: ").strip() != "DELETE":
+            print("Deletion cancelled.")
             return
         deleted = failed = 0
         for index, chat_id in enumerate(selected, 1):
@@ -255,7 +265,7 @@ def main():
                 failed += 1
                 print(f"[{index}/{len(selected)}] ✗ {chat_map[chat_id].get('title')}: {error}")
             time.sleep(0.5)
-        print(f"\nУдалено: {deleted}\nОшибок: {failed}")
+        print(f"\nDeleted: {deleted}\nFailed: {failed}")
 
     finally:
         if started:
@@ -267,6 +277,6 @@ if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        print("\nОперация прервана.")
-    except (RuntimeError, OSError) as error:
-        print(f"Ошибка: {error}")
+        print("\nOperation interrupted.")
+    except (RuntimeError, OSError, PlaywrightError) as error:
+        print(f"Error: {error}")

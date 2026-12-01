@@ -1,15 +1,16 @@
-# Очистка истории ChatGPT
+# ChatGPT History Cleaner
 
-## Установка и запуск
+## Installation and usage
 
 ```bash
 pip install -r requirements.txt
-playwright install chromium
 python script.py
 ```
 
-Программа открывает браузер Playwright, как в первоначальной версии. Войдите в ChatGPT и нажмите Enter в терминале. Сессия сохраняется в каталоге `chatgpt_browser_profile`, поэтому повторный вход обычно не требуется. Не закрывайте браузер до завершения работы программы. Профиль содержит данные авторизации; не передавайте его другим.
+Start Vivaldi with `--remote-debugging-port=9222` and sign in to ChatGPT in that browser. The program connects to `http://localhost:9222` through Playwright, using the existing browser profile. If no ChatGPT tab is open, it opens one and prompts you to sign in. The browser and its tabs remain open after the program exits.
 
-Слева отображается список чатов, справа — текст активной ветки выбранного чата. Введите слова для поиска; стрелки перемещают курсор, Ctrl+Space отмечает чаты, Page Up/Page Down прокручивают предпросмотр, Enter продолжает, Esc отменяет. Перед удалением необходимо ввести `DELETE`.
+The debugging port provides access to the browser and its session. Do not expose it to other devices or untrusted applications.
 
-Для работы нужен интерактивный терминал и доступ к внутреннему API ChatGPT. Его формат или требования к авторизации могут измениться; в зависимости от настроек сервиса запросы могут быть отклонены.
+The chat list appears on the left and a preview of the selected chat's active branch appears on the right. Type to search, use the arrow keys to navigate, and press Ctrl+Space to select chats. Use Page Up/Page Down to scroll the preview, Enter to continue, and Esc to cancel. You must type `DELETE` to confirm deletion.
+
+An interactive terminal and access to ChatGPT's internal API are required. The API format and authentication requirements may change, and the service may reject requests.
