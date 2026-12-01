@@ -203,6 +203,7 @@ def select_chats(chats, session):
                 selected.add(chat_id)
 
     @bindings.add("enter")
+    @bindings.add("c-d")
     def accept(event):
         event.app.exit(result=[c["id"] for c in chats if c["id"] in selected])
 
@@ -220,7 +221,7 @@ def select_chats(chats, session):
         preview.window.vertical_scroll = max(0, preview.window.vertical_scroll + amount)
 
     root = HSplit([search, VSplit([listing, Window(width=1, char="│"), preview]),
-                   Window(FormattedTextControl("↑/↓ navigate  Ctrl+Space select  PgUp/PgDn scroll preview  Enter continue  Esc cancel"), height=1)])
+                   Window(FormattedTextControl("↑/↓ navigate  Ctrl+Space select  PgUp/PgDn scroll  Ctrl+D/Enter review deletion  Esc cancel"), height=1)])
     app = Application(layout=Layout(root, focused_element=search), key_bindings=bindings, full_screen=True)
     # The event loop is available only after the application starts.
     app.pre_run_callables.append(load_preview)
@@ -252,7 +253,7 @@ def main():
         print(f"\nChats selected: {len(selected)}\n")
         for chat_id in selected:
             print(f"  - {chat_label(chat_map[chat_id])}")
-        if input("Delete the selected chats? Type DELETE to confirm: ").strip() != "DELETE":
+        if input("Delete the selected chats? [y/N]: ").strip().lower() != "y":
             print("Deletion cancelled.")
             return
         deleted = failed = 0
