@@ -193,6 +193,8 @@ def select_chats(chats, session):
         for index, chat in enumerate(state["visible"]):
             marker = "●" if chat["id"] in selected else "○"
             style = "reverse" if index == state["index"] else ""
+            if index == state["index"]:
+                lines.append(("[SetCursorPosition]", ""))
             lines.append((style, f" {marker} {chat_label(chat)} "))
             lines.append(("", "\n"))
         return lines or [("", "  No matches")]
@@ -206,8 +208,6 @@ def select_chats(chats, session):
         if state["visible"]:
             delta = -1 if event.key_sequence[0].key == "up" else 1
             state["index"] = (state["index"] + delta) % len(state["visible"])
-            # Keep the highlighted row in view.
-            listing.vertical_scroll = max(0, state["index"] - max(1, listing.render_info.window_height if listing.render_info else 10) + 1)
             load_preview()
 
     @bindings.add("c-space")
