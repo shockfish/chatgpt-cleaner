@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
-from prompt_toolkit.application import Application
+from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import HSplit, VSplit, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
@@ -197,7 +197,9 @@ def select_chats(chats, session):
             lines.append(("", "\n"))
         return lines or [("", "  No matches")]
 
-    listing = Window(FormattedTextControl(list_text, focusable=False), wrap_lines=False, always_hide_cursor=True)
+    listing = Window(FormattedTextControl(list_text, focusable=False),
+                     width=lambda: max(1, (get_app().output.get_size().columns - 1) // 3),
+                     wrap_lines=False, always_hide_cursor=True)
     @bindings.add("up")
     @bindings.add("down")
     def move(event):
