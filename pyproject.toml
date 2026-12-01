@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chatgpt-history-cleaner"
+version = "0.1.0"
+description = "Browse and delete ChatGPT conversations from the terminal"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "playwright==1.65.2",
+    "prompt-toolkit>=3.0,<4",
+]
+
+[tool.setuptools]
+py-modules = ["script"]
