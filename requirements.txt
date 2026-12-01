@@ -1,2 +1,2 @@
-inquirer
-playwright
+prompt_toolkit>=3.0,<4
+requests>=2.0,<3
